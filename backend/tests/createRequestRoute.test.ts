@@ -172,15 +172,51 @@ describe('POST /requests', () => {
     assert.equal(response.statusCode, 409);
   });
 
-  it('stores seasons when given and omits an empty list', async () => {
+  it('stores a single chosen season for a member', async () => {
     const state = createFakeState();
     installFakeDynamo(state);
 
-    await post({ ...movieBody, mediaType: 'tv', seasons: [1, 2] });
-    assert.deepEqual(state.requests[0].seasons, [1, 2]);
+    const response = await post({ ...movieBody, mediaType: 'tv', seasons: [2] });
 
-    await post({ ...movieBody, tmdbId: 604, mediaType: 'tv', seasons: [] });
-    assert.equal('seasons' in state.requests[1], false);
+    assert.equal(response.statusCode, 201);
+    assert.deepEqual(state.requests[0].seasons, [2]);
+  });
+
+  for (const seasons of [undefined, [], [1, 2]]) {
+    it(`refuses a member's show request with seasons ${JSON.stringify(seasons)}`, async () => {
+      const state = createFakeState();
+      installFakeDynamo(state);
+
+      const response = await post({ ...movieBody, mediaType: 'tv', seasons });
+
+      assert.equal(response.statusCode, 400);
+      assert.deepEqual(response.json, { error: 'Choose exactly one season to request' });
+      assert.equal(state.requests.length, 0);
+    });
+  }
+
+  it('lets an admin request every season of a show', async () => {
+    const state = createFakeState();
+    installFakeDynamo(state);
+    const event = routeEvent({ ...movieBody, mediaType: 'tv' });
+    event.requestContext.authorizer.jwt.claims['cognito:groups'] = '[admins]';
+
+    const result = await handler(event) as APIGatewayProxyStructuredResultV2;
+
+    assert.equal(result.statusCode, 201);
+    assert.equal('seasons' in state.requests[0], false);
+  });
+
+  it('lets an admin request several seasons', async () => {
+    const state = createFakeState();
+    installFakeDynamo(state);
+    const event = routeEvent({ ...movieBody, mediaType: 'tv', seasons: [1, 2, 3] });
+    event.requestContext.authorizer.jwt.claims['cognito:groups'] = '[admins]';
+
+    const result = await handler(event) as APIGatewayProxyStructuredResultV2;
+
+    assert.equal(result.statusCode, 201);
+    assert.deepEqual(state.requests[0].seasons, [1, 2, 3]);
   });
 
   it('auto-approves a trusted user through Radarr', async () => {

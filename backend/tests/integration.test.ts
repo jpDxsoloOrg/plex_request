@@ -439,28 +439,40 @@ describe('integration lambda', () => {
         tvdbId: 81189,
         title: 'Breaking Bad',
         year: '2008',
+        seasons: [1],
       };
 
-      it('stores the TVDB id and the chosen seasons', async () => {
+      it('stores the TVDB id and the chosen season', async () => {
         const state = createFakeState();
         installFakeDynamo(state);
 
-        const response = await handler({ ...showPayload, seasons: [1, 2] });
+        const response = await handler({ ...showPayload, seasons: [2] });
 
         assert.equal(response.ok, true);
         const stored = state.requests[0];
         assert.equal(stored.mediaType, 'tv');
         assert.equal(stored.tmdbId, 81189);
-        assert.deepEqual(stored.seasons, [1, 2]);
+        assert.deepEqual(stored.seasons, [2]);
       });
 
-      it('leaves seasons off when every season is wanted', async () => {
+      it('refuses a show request that does not name exactly one season', async () => {
         const state = createFakeState();
         installFakeDynamo(state);
 
-        await handler(showPayload);
+        const response = await handler({ ...showPayload, seasons: undefined });
 
-        assert.equal('seasons' in state.requests[0], false);
+        assert.equal(response.ok, false);
+        assert.equal(state.requests.length, 0);
+      });
+
+      it('refuses a show request naming more than one season', async () => {
+        const state = createFakeState();
+        installFakeDynamo(state);
+
+        const response = await handler({ ...showPayload, seasons: [1, 2] });
+
+        assert.equal(response.ok, false);
+        assert.equal(state.requests.length, 0);
       });
 
       it('never takes a tmdbId for a show', async () => {

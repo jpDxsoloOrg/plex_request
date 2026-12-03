@@ -62,10 +62,11 @@ function tvRequest(overrides: Partial<MediaRequest> = {}): MediaRequest {
 interface FakeSonarr {
   lookupTerms: string[];
   added: Array<Record<string, unknown>>;
+  updated: Array<{ path: string; body: Record<string, unknown> }>;
 }
 
 function installFakeSonarr(lookupResults: FakeSeries[], librarySeries: unknown[] = []): FakeSonarr {
-  const sonarr: FakeSonarr = { lookupTerms: [], added: [] };
+  const sonarr: FakeSonarr = { lookupTerms: [], added: [], updated: [] };
   mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
     const parsedUrl = new URL(url);
     if (parsedUrl.pathname === '/api/v3/series/lookup') {
@@ -75,6 +76,13 @@ function installFakeSonarr(lookupResults: FakeSeries[], librarySeries: unknown[]
     if (parsedUrl.pathname === '/api/v3/series' && init?.method === 'POST') {
       sonarr.added.push(JSON.parse(String(init.body)) as Record<string, unknown>);
       return Response.json({ id: 55 });
+    }
+    if (/^\/api\/v3\/series\/\d+$/.test(parsedUrl.pathname) && init?.method === 'PUT') {
+      sonarr.updated.push({
+        path: parsedUrl.pathname,
+        body: JSON.parse(String(init.body)) as Record<string, unknown>,
+      });
+      return Response.json(JSON.parse(String(init.body)));
     }
     if (parsedUrl.pathname === '/api/v3/series') {
       return Response.json(librarySeries);
@@ -174,6 +182,59 @@ describe('Sonarr approval', () => {
 
     assert.deepEqual(result, { sonarrId: 12 });
     assert.equal(sonarr.added.length, 0);
+    assert.equal(sonarr.updated.length, 0);
+  });
+
+  it('keeps watching for new episodes and seasons when a season is requested', async () => {
+    installSonarrSetting();
+    const sonarr = installFakeSonarr([requestedShow]);
+
+    await handleApproval(tvRequest({ seasons: [2] }));
+
+    assert.equal(sonarr.added[0].monitorNewItems, 'all');
+  });
+
+  it('makes a show Sonarr already has monitor the requested season and new items', async () => {
+    installSonarrSetting();
+    const existingSeries = {
+      id: 12,
+      tvdbId: REQUESTED_TVDB_ID,
+      title: requestedShow.title,
+      monitored: false,
+      monitorNewItems: 'none',
+      seasons: [
+        { seasonNumber: 1, monitored: false },
+        { seasonNumber: 2, monitored: false },
+        { seasonNumber: 3, monitored: false },
+      ],
+    };
+    const sonarr = installFakeSonarr([requestedShow], [existingSeries]);
+
+    const result = await handleApproval(tvRequest({ seasons: [2] }));
+
+    assert.deepEqual(result, { sonarrId: 12 });
+    assert.equal(sonarr.added.length, 0);
+    assert.equal(sonarr.updated.length, 1);
+    assert.equal(sonarr.updated[0].path, '/api/v3/series/12');
+    assert.equal(sonarr.updated[0].body.monitored, true);
+    assert.equal(sonarr.updated[0].body.monitorNewItems, 'all');
+    assert.deepEqual(sonarr.updated[0].body.seasons, [
+      { seasonNumber: 1, monitored: false },
+      { seasonNumber: 2, monitored: true },
+      { seasonNumber: 3, monitored: false },
+    ]);
+  });
+
+  it('refuses a requested season an existing show does not have', async () => {
+    installSonarrSetting();
+    const sonarr = installFakeSonarr(
+      [requestedShow],
+      [{ id: 12, tvdbId: REQUESTED_TVDB_ID, title: requestedShow.title, seasons: [{ seasonNumber: 1, monitored: true }] }]
+    );
+
+    await assert.rejects(handleApproval(tvRequest({ seasons: [7] })), /None of seasons 7/);
+
+    assert.equal(sonarr.updated.length, 0);
   });
 });
 

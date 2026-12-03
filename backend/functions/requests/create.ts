@@ -1,5 +1,5 @@
 import type { APIGatewayProxyEventV2WithJWTAuthorizer, APIGatewayProxyResultV2 } from 'aws-lambda';
-import { getUserContext } from '../../lib/auth';
+import { getUserContext, isAdmin } from '../../lib/auth';
 import { createMediaRequest, type NewRequestInput } from '../../lib/requests';
 import { created, badRequest, conflict, serverError } from '../../lib/response';
 
@@ -23,13 +23,20 @@ export const handler = async (
   const user = getUserContext(event);
 
   try {
-    const result = await createMediaRequest(body, user);
+    const result = await createMediaRequest(body, {
+      userId: user.userId,
+      email: user.email,
+      isAdmin: isAdmin(user),
+    });
 
     if (result.outcome === 'duplicate') {
       return conflict('This media has already been requested');
     }
     if (result.outcome === 'invalidSeasons') {
       return badRequest('seasons must be an array of positive integers');
+    }
+    if (result.outcome === 'singleSeasonRequired') {
+      return badRequest('Choose exactly one season to request');
     }
     return created(result.request);
   } catch (error) {
