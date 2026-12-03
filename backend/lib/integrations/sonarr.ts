@@ -33,6 +33,7 @@ interface SonarrSeries {
   qualityProfileId?: number;
   rootFolderPath?: string;
   monitored?: boolean;
+  monitorNewItems?: 'all' | 'none';
   seasonFolder?: boolean;
   seasons?: Array<{
     seasonNumber: number;
@@ -133,7 +134,7 @@ export async function addSeries(
   const allSeries = await sonarrFetch<SonarrSeries[]>(config, '/api/v3/series');
   const existing = allSeries.find((s) => s.tvdbId === tvdbId);
   if (existing) {
-    return existing;
+    return monitoredSeasons?.length ? followSeasons(config, existing, monitoredSeasons) : existing;
   }
 
   // Look up by TVDB ID to get full series details
@@ -156,6 +157,8 @@ export async function addSeries(
     qualityProfileId,
     rootFolderPath,
     monitored: true,
+    // Keeps picking up new episodes and seasons after the request, not just the ones now listed
+    monitorNewItems: 'all',
     seasonFolder: true,
     seasons: series.seasons?.map((s) => ({
       ...s,
@@ -175,6 +178,35 @@ export async function addSeries(
 
   return sonarrFetch<SonarrSeries>(config, '/api/v3/series', {
     method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+/**
+ * Makes sure a show Sonarr already has monitors the requested seasons and keeps
+ * watching for new episodes and seasons. Other seasons keep their current state.
+ */
+async function followSeasons(
+  config: SonarrConfig,
+  existing: SonarrSeries,
+  monitoredSeasons: number[]
+): Promise<SonarrSeries> {
+  if (!existing.seasons?.some((s) => monitoredSeasons.includes(s.seasonNumber))) {
+    throw new Error(`None of seasons ${monitoredSeasons.join(', ')} exist on ${existing.title} in Sonarr`);
+  }
+
+  const payload = {
+    ...existing,
+    monitored: true,
+    monitorNewItems: 'all',
+    seasons: existing.seasons.map((s) => ({
+      ...s,
+      monitored: s.monitored || monitoredSeasons.includes(s.seasonNumber),
+    })),
+  };
+
+  return sonarrFetch<SonarrSeries>(config, `/api/v3/series/${existing.id}`, {
+    method: 'PUT',
     body: JSON.stringify(payload),
   });
 }

@@ -18,12 +18,14 @@ export interface NewRequestInput {
 export interface RequestingUser {
   userId: string;
   email: string;
+  isAdmin: boolean;
 }
 
 export type CreateRequestResult =
   | { outcome: 'created'; request: MediaRequest }
   | { outcome: 'duplicate' }
-  | { outcome: 'invalidSeasons' };
+  | { outcome: 'invalidSeasons' }
+  | { outcome: 'singleSeasonRequired' };
 
 export async function findActiveRequests(tmdbId: number, mediaType: MediaType): Promise<MediaRequest[]> {
   const activeRequests: MediaRequest[] = [];
@@ -58,6 +60,11 @@ export async function createMediaRequest(
     if (!Array.isArray(input.seasons) || input.seasons.some((s) => !Number.isInteger(s) || s < 1)) {
       return { outcome: 'invalidSeasons' };
     }
+  }
+
+  // Only admins may request every season of a show; everyone else picks exactly one.
+  if (input.mediaType === 'tv' && !user.isAdmin && input.seasons?.length !== 1) {
+    return { outcome: 'singleSeasonRequired' };
   }
 
   const userPref = await getItem({

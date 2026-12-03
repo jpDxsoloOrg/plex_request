@@ -219,7 +219,12 @@ function requestInput(payload: Record<string, unknown>): NewRequestInput {
 }
 
 async function createRequest(payload: Record<string, unknown>): Promise<CreateRequestData> {
-  const user = { userId: requireUserId(payload.userId), email: requireEmail(payload.email) };
+  // The integration caller carries no admin role, so it can never request every season.
+  const user = {
+    userId: requireUserId(payload.userId),
+    email: requireEmail(payload.email),
+    isAdmin: false,
+  };
   const result = await createMediaRequest(requestInput(payload), user);
 
   if (result.outcome === 'created') {
@@ -229,6 +234,9 @@ async function createRequest(payload: Record<string, unknown>): Promise<CreateRe
   }
   if (result.outcome === 'duplicate') {
     return { outcome: 'duplicate' };
+  }
+  if (result.outcome === 'singleSeasonRequired') {
+    throw new InvalidInputError('a show request must name exactly one season');
   }
   throw new InvalidInputError('seasons must be a non-empty list of positive integers');
 }

@@ -22,7 +22,7 @@ import type { MediaSearchResult, MediaRequest, MediaType } from '@/types';
 export function MediaDetailPage() {
   const { mediaType, id } = useParams<{ mediaType: string; id: string }>();
   const location = useLocation();
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
   const [media, setMedia] = useState<MediaSearchResult | null>(null);
   const [existingRequest, setExistingRequest] = useState<MediaRequest | null>(null);
   const [libraryStatus, setLibraryStatus] = useState<{ exists: boolean; message?: string } | null>(null);
@@ -86,12 +86,28 @@ export function MediaDetailPage() {
   }, [fetchMedia, checkExistingRequest, checkLibrary]);
 
   const isTvWithSeasons = media?.mediaType === 'tv' && media.seasons && media.seasons.length > 0;
+  // Only admins can request every season of a show; members pick exactly one.
+  const requestingAllSeasons = isAdmin && selectAllSeasons;
+
+  const toggleSeason = (seasonNumber: number) => {
+    if (!isAdmin) {
+      setSelectedSeasons(new Set([seasonNumber]));
+      return;
+    }
+    const next = new Set(selectedSeasons);
+    if (next.has(seasonNumber)) {
+      next.delete(seasonNumber);
+    } else {
+      next.add(seasonNumber);
+    }
+    setSelectedSeasons(next);
+  };
 
   const handleRequest = async () => {
     if (!media) return;
     setRequesting(true);
     try {
-      const seasons = isTvWithSeasons && !selectAllSeasons
+      const seasons = isTvWithSeasons && !requestingAllSeasons
         ? [...selectedSeasons].sort((a, b) => a - b)
         : undefined;
       const req = await requestsApi.create({
@@ -220,22 +236,24 @@ export function MediaDetailPage() {
                 {isTvWithSeasons && (
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium">Seasons</span>
-                      <Button
-                        size="sm"
-                        variant={selectAllSeasons ? 'default' : 'outline'}
-                        onClick={() => {
-                          setSelectAllSeasons(!selectAllSeasons);
-                          if (!selectAllSeasons) {
+                      <span className="text-sm font-medium">
+                        {isAdmin ? 'Seasons' : 'Choose one season'}
+                      </span>
+                      {isAdmin && (
+                        <Button
+                          size="sm"
+                          variant={selectAllSeasons ? 'default' : 'outline'}
+                          onClick={() => {
+                            setSelectAllSeasons(!selectAllSeasons);
                             setSelectedSeasons(new Set());
-                          }
-                        }}
-                      >
-                        {selectAllSeasons ? 'All Seasons' : 'Select Seasons'}
-                      </Button>
+                          }}
+                        >
+                          {selectAllSeasons ? 'All Seasons' : 'Select Seasons'}
+                        </Button>
+                      )}
                     </div>
 
-                    {!selectAllSeasons && (
+                    {!requestingAllSeasons && (
                       <div className="flex flex-wrap gap-2">
                         {media.seasons!.map((s) => {
                           const selected = selectedSeasons.has(s.seasonNumber);
@@ -245,15 +263,7 @@ export function MediaDetailPage() {
                               size="sm"
                               variant={selected ? 'default' : 'outline'}
                               className="min-w-[4rem]"
-                              onClick={() => {
-                                const next = new Set(selectedSeasons);
-                                if (selected) {
-                                  next.delete(s.seasonNumber);
-                                } else {
-                                  next.add(s.seasonNumber);
-                                }
-                                setSelectedSeasons(next);
-                              }}
+                              onClick={() => toggleSeason(s.seasonNumber)}
                             >
                               S{s.seasonNumber}
                             </Button>
@@ -270,7 +280,7 @@ export function MediaDetailPage() {
                   </Button>
                   <Button
                     onClick={handleRequest}
-                    disabled={requesting || (isTvWithSeasons && !selectAllSeasons && selectedSeasons.size === 0)}
+                    disabled={requesting || (isTvWithSeasons && !requestingAllSeasons && selectedSeasons.size === 0)}
                   >
                     {requesting ? (
                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
